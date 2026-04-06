@@ -1,0 +1,6 @@
+product_hierarchy_l1,product_hierarchy_l2,brand,category,subcategory,style_code,sku_id
+Apparel,Topwear,Arrow,Tops,Formal Shirts,SHT-WH-005,SKU-MEN-SHIRT-WHITE-M-L
+Apparel,Topwear,HM,Tops,T-shirts,TSH-WH-002,SKU-WOM-TSHIRT-WHITE-XS-S
+Apparel,Bottomwear,Levis,Bottoms,Jeans,JNS-DK-001,SKU-MEN-JEANS-DK-BL-32W30L
+Apparel,Outerwear,Zara,Outerwear,Coats,COT-BLK-004,SKU-WOM-COAT-BLACK-M-L
+Footwear,Sports,Nike,Footwear,Sneakers,SNK-KID-003,SKU-KID-SNKR-BLUE-SZ4

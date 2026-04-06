@@ -204,7 +204,9 @@ class InferencePipeline:
             last_date = datetime.now(timezone.utc)
 
         forecasts = []
-        for w in range(1, 5):  # 4-week horizon
+        horizon = getattr(self.config, 'forecasting', None)
+        n_weeks = horizon.horizon_weeks if horizon else 8
+        for w in range(1, n_weeks + 1):  # Configurable horizon
             projected = max(0, mean_demand + slope * w)
             p50 = round(projected, 1)
             p10 = round(max(0, projected - 1.28 * std_demand), 1)
@@ -258,9 +260,11 @@ class InferencePipeline:
         p50 = max(0, round(float(pred_res.predictions["P50"][0]), 1))
         p90 = max(0, round(float(pred_res.predictions["P90"][0]), 1))
 
-        # For now, project 4 weeks with slight decay
+        # Project across full configurable horizon
+        horizon = getattr(self.config, 'forecasting', None)
+        n_weeks = horizon.horizon_weeks if horizon else 8
         forecasts = []
-        for w in range(1, 5):
+        for w in range(1, n_weeks + 1):
             decay = 1.0 - 0.02 * (w - 1)
             week_start = (last_date + timedelta(weeks=w)).strftime("%Y-%m-%d")
             forecasts.append({
@@ -372,6 +376,15 @@ class InferencePipeline:
 
         # Step 10: Augment with UI-ready summary and risk indicators
         ui_response = self._build_ui_response(response, inv, forecasts)
+
+        # Step 11: Inject hierarchy metadata for aggregator
+        meta_row = series_df.select(
+            [c for c in ["category", "subcategory"] if c in series_df.columns]
+        ).unique()
+        ui_response["_meta"] = {
+            "category": meta_row["category"][0] if "category" in meta_row.columns and meta_row.height > 0 else "",
+            "subcategory": meta_row["subcategory"][0] if "subcategory" in meta_row.columns and meta_row.height > 0 else "",
+        }
 
         logger.info(
             "Single inference complete: {} @ {} -> reorder={}, qty={}",

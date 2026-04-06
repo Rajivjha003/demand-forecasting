@@ -179,7 +179,7 @@ def test_forecast_schema():
     for field in REQUIRED_FORECAST_FIELDS:
         assert field in fc, f"Missing forecast.{field}"
     horizons = fc["horizons"]
-    assert len(horizons) == 4, f"Expected 4 horizons, got {len(horizons)}"
+    assert len(horizons) >= 4, f"Expected at least 4 horizons, got {len(horizons)}"
     for h in horizons:
         assert "week" in h and "p10" in h and "p50" in h and "p90" in h
         assert h["p10"] <= h["p50"] <= h["p90"], f"Week {h['week']}: P10={h['p10']} <= P50={h['p50']} <= P90={h['p90']} violated"
@@ -389,6 +389,59 @@ def test_api_weekly_run_filtered():
 
 
 # --------------------------------------------------------------------------- #
+# GROUP 6: Hierarchy Tests (requires server running)
+# --------------------------------------------------------------------------- #
+
+def test_api_store_view():
+    status, body = _api_post("/api/v1/forecast/store-view", {
+        "store_id": "STORE-MUM-0042"
+    }, timeout=60)
+    assert status == 200, f"Store view returned {status}: {body}"
+    s = body["store_summary"]
+    assert s["total_skus"] == 5, f"Expected 5 SKUs, got {s['total_skus']}"
+    assert s["forecast_horizon_weeks"] == 8, f"Expected 8w horizon, got {s['forecast_horizon_weeks']}"
+    assert "by_subcategory" in body, "Missing subcategory rollup"
+    assert "by_category" in body, "Missing category rollup"
+    assert len(body["by_subcategory"]) == 5, f"Expected 5 subcategories, got {len(body['by_subcategory'])}"
+    return f"5 SKUs, {s['reorders_needed']} reorders, coverage={s['overall_coverage_weeks']}w"
+
+def test_api_style_view():
+    status, body = _api_post("/api/v1/forecast/style-view", {
+        "style_code": "JNS-DK-001"
+    }, timeout=60)
+    assert status == 200, f"Style view returned {status}: {body}"
+    s = body["style_summary"]
+    assert s["total_stores"] == 3, f"Expected 3 stores, got {s['total_stores']}"
+    assert s["subcategory"] == "Jeans", f"Expected Jeans, got {s['subcategory']}"
+    assert "inter_store_transfers" in body, "Missing transfer recommendations"
+    assert "aggregate_demand_by_week" in s, "Missing weekly demand"
+    assert len(s["aggregate_demand_by_week"]) == 8, f"Expected 8 weeks, got {len(s['aggregate_demand_by_week'])}"
+    return f"3 stores, signal={s['production_signal']}, transfers={len(body['inter_store_transfers'])}"
+
+def test_api_category_view():
+    status, body = _api_post("/api/v1/forecast/category-view", {}, timeout=60)
+    assert status == 200, f"Category view returned {status}: {body}"
+    cats = body["categories"]
+    assert len(cats) == 4, f"Expected 4 categories, got {len(cats)}"
+    for cat, v in cats.items():
+        assert "subcategories" in v, f"Missing subcategories in {cat}"
+        assert "total_demand_nw" in v, f"Missing demand in {cat}"
+        assert "coverage_weeks" in v, f"Missing coverage in {cat}"
+    return f"4 categories: {list(cats.keys())}"
+
+def test_api_8_week_horizon():
+    status, body = _api_post("/api/v1/forecast/generate", {
+        "sku_id": "SKU-MEN-JEANS-DK-BL-32W30L",
+        "store_id": "STORE-MUM-0042"
+    })
+    assert status == 200, f"Generate returned {status}"
+    horizons = body["forecast"]["horizons"]
+    assert len(horizons) == 8, f"Expected 8 horizons, got {len(horizons)}"
+    assert horizons[7]["week"] == 8, "Last horizon should be week 8"
+    return f"8 horizons, week 1 P50={horizons[0]['p50']}, week 8 P50={horizons[7]['p50']}"
+
+
+# --------------------------------------------------------------------------- #
 # Main
 # --------------------------------------------------------------------------- #
 
@@ -439,6 +492,12 @@ def main():
         test("POST /generate invalid SKU -> 404", test_api_generate_invalid_sku)
         test("POST /weekly-run (batch 15)", test_api_weekly_run)
         test("POST /weekly-run (filtered)", test_api_weekly_run_filtered)
+
+        section("GROUP 6: Hierarchy Endpoints")
+        test("POST /store-view", test_api_store_view)
+        test("POST /style-view", test_api_style_view)
+        test("POST /category-view", test_api_category_view)
+        test("8-week horizon in response", test_api_8_week_horizon)
 
     elapsed = time.time() - start_time
 

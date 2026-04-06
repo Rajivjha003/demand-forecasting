@@ -16,7 +16,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.api.routes import model_jobs, status, inference
+from src.api.routes import model_jobs, status, inference, hierarchy
 from src.core.config import MasterConfig, load_config
 
 
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     app.include_router(status.router)
     app.include_router(model_jobs.router)
     app.include_router(inference.router)
+    app.include_router(hierarchy.router)
 
     return app
 

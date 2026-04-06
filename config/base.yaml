@@ -16,3 +16,7 @@ runtime:
   n_jobs: -1
   verbose: true
   device: "gpu"
+
+forecasting:
+  horizon_weeks: 8
+  sensing_max_horizon: 2   # Apply demand sensing only to T+1 and T+2

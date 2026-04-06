@@ -154,6 +154,11 @@ class BusinessRulesConfig(BaseModel):
     demand_type_thresholds: DemandTypeThresholds
 
 
+class ForecastingConfig(BaseModel):
+    horizon_weeks: int = Field(8, description="Number of weeks to forecast ahead")
+    sensing_max_horizon: int = Field(2, description="Apply demand sensing only to first N horizons")
+
+
 class MasterConfig(BaseModel):
     """Aggregate of all configurations."""
 
@@ -164,6 +169,7 @@ class MasterConfig(BaseModel):
     features: FeaturesConfig
     model: ModelConfig
     business_rules: BusinessRulesConfig
+    forecasting: ForecastingConfig = Field(default_factory=ForecastingConfig)
 
 
 def load_config(config_dir: str | Path = "config") -> MasterConfig:
