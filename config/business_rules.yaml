@@ -1,0 +1,34 @@
+cost_aware_quantiles:
+  high_margin_peak_season: 0.67
+  clearance_end_of_season: 0.33
+  replenishment_basics: 0.60
+  neutral_default: 0.50
+
+demand_sensing:
+  alpha_smooth: 0.80
+  alpha_volatile: 0.60
+  alpha_promo_override: 0.80
+  max_correction_pct: 0.30
+  spike_zscore_threshold: 2.5
+
+intra_week_adaptation:
+  min_days_data: 3
+  max_correction_pct: 0.40
+
+cold_start:
+  top_k_similar_skus: 5
+  blend_schedule:
+    phase_0_week: 0
+    phase_0_val: 1.0 # 100% transfer
+    phase_1_week: 4
+    phase_1_val: 0.7 # 70% transfer
+    phase_2_week: 6
+    phase_2_val: 0.4 # 40% transfer
+    phase_3_week: 8
+    phase_3_val: 0.0 # fully graduated
+
+demand_type_thresholds:
+  zero_ratio: 0.20
+  cv: 0.50
+  min_history_weeks_smooth_erratic: 26
+  min_history_weeks_regular: 8

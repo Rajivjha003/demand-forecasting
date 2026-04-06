@@ -1,0 +1,16 @@
+sku_id,style_code,store_id,store_name,store_tier,store_region,stock_on_hand,in_transit_units,lead_time_days,sell_through_rate,life_cycle_stage,weeks_since_launch,is_on_promotion,season,week_start_date
+SKU-KID-SNKR-BLUE-SZ4,SNK-KID-003,STORE-DEL-0018,Select CityWalk Delhi,Tier1,North,50,44,14,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-MEN-JEANS-DK-BL-32W30L,JNS-DK-001,STORE-DEL-0018,Select CityWalk Delhi,Tier1,North,78,131,10,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-MEN-SHIRT-WHITE-M-L,SHT-WH-005,STORE-DEL-0018,Select CityWalk Delhi,Tier1,North,48,84,10,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-WOM-COAT-BLACK-M-L,COT-BLK-004,STORE-DEL-0018,Select CityWalk Delhi,Tier1,North,35,8,21,1.0,Decline,222,0,Spring,2026-04-06
+SKU-WOM-TSHIRT-WHITE-XS-S,TSH-WH-002,STORE-DEL-0018,Select CityWalk Delhi,Tier1,North,82,119,7,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-KID-SNKR-BLUE-SZ4,SNK-KID-003,STORE-MUM-0042,Phoenix Palladium Mumbai,Tier1,West,26,40,14,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-MEN-JEANS-DK-BL-32W30L,JNS-DK-001,STORE-MUM-0042,Phoenix Palladium Mumbai,Tier1,West,65,100,10,1.0,Decline,222,0,Spring,2026-04-06
+SKU-MEN-SHIRT-WHITE-M-L,SHT-WH-005,STORE-MUM-0042,Phoenix Palladium Mumbai,Tier1,West,50,88,10,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-WOM-COAT-BLACK-M-L,COT-BLK-004,STORE-MUM-0042,Phoenix Palladium Mumbai,Tier1,West,24,12,21,1.0,Decline,222,0,Spring,2026-04-06
+SKU-WOM-TSHIRT-WHITE-XS-S,TSH-WH-002,STORE-MUM-0042,Phoenix Palladium Mumbai,Tier1,West,56,105,7,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-KID-SNKR-BLUE-SZ4,SNK-KID-003,STORE-PUN-0031,Phoenix MarketCity Pune,Tier2,West,22,22,14,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-MEN-JEANS-DK-BL-32W30L,JNS-DK-001,STORE-PUN-0031,Phoenix MarketCity Pune,Tier2,West,0,39,10,1.0,Decline,222,0,Spring,2026-04-06
+SKU-MEN-SHIRT-WHITE-M-L,SHT-WH-005,STORE-PUN-0031,Phoenix MarketCity Pune,Tier2,West,0,33,10,1.0,Maturity,222,0,Spring,2026-04-06
+SKU-WOM-COAT-BLACK-M-L,COT-BLK-004,STORE-PUN-0031,Phoenix MarketCity Pune,Tier2,West,8,7,21,1.0,Decline,222,0,Spring,2026-04-06
+SKU-WOM-TSHIRT-WHITE-XS-S,TSH-WH-002,STORE-PUN-0031,Phoenix MarketCity Pune,Tier2,West,27,39,7,1.0,Maturity,222,0,Spring,2026-04-06

@@ -1,0 +1,1104 @@
+
+***
+
+# 🎯 Demand Forecasting Master Plan —FINAL
+### Complete Theory: Target · Features · Models · Layers · Rules · Risks · Execution
+
+***
+
+## PART 0: THE NORTH STAR PRINCIPLE
+
+> You are not building a sales predictor.
+> You are building a **true demand intelligence engine.**
+> The difference is everything.
+
+**System success order — never invert this:**
+```
+Demand Correction
+  > Feature Engineering
+    > Demand Type Classification
+      > Model Architecture
+        > Loss Function Selection
+          > Hyperparameters
+```
+
+Most teams obsess over model architecture and ignore data quality. A perfect model trained on corrupted targets fails in production. A decent model trained on clean targets wins. The correction engine and feature discipline are your highest-leverage investments.
+
+***
+
+## PART 1: TARGET VARIABLE
+
+### What the target is NOT
+| ❌ Wrong Target | Why It Fails |
+|---|---|
+| Raw unit sales | Corrupted by stockouts and supply constraints |
+| Revenue | Scale changes with price, not demand |
+| Units shipped | Measures supply decision, not consumer pull |
+| Units allocated | Measures planning decision, not demand |
+
+### What the target IS
+
+```
+corrected_demand_t = observed_sales_t + lost_sales_estimate_t
+```
+
+`lost_sales_estimate_t` is computed **always** — not only at zero stock. Partial stockouts (stock = 5, true demand = 20) are equally corrupted. Correction is continuous, not binary.
+
+### Lost sales estimation — velocity hierarchy
+
+The correction requires an estimate of what velocity would have been without the constraint. Use this three-tier fallback:
+
+| Tier | Condition | Velocity Source |
+|---|---|---|
+| Tier 1 | Dense history (≥ 26 weeks) | SKU-level rolling average demand (non-constrained weeks only) |
+| Tier 2 | Sparse history (8–25 weeks) | Weighted blend: SKU velocity × history_weight + category-store average × (1 − history_weight) |
+| Tier 3 | Cold start (< 8 weeks) | Category-store average only |
+
+**Non-negotiable rule:** All velocity inputs must be computed from data strictly available before week T. Velocity estimated using any future data is target leakage. No exceptions.
+
+### Dual-target system
+
+Run two parallel modelling tasks simultaneously:
+
+| Task | Target | Purpose |
+|---|---|---|
+| Primary | `corrected_demand_units` | Predict true consumer demand |
+| Auxiliary | `is_constrained` (0/1) | Predict probability of supply constraint at forecast time |
+
+**Integration bridge connecting both outputs to business decisions:**
+
+```
+final_expected_sales =
+    predicted_demand × (1 − stockout_probability)
+
+inventory_decision =
+    f(predicted_demand, stockout_probability, demand_uncertainty)
+```
+
+This bridge is the mechanism that converts ML outputs into actionable inventory numbers. Without it, the demand forecast and the inventory engine operate independently and contradict each other.
+
+***
+
+## PART 2: DEMAND TYPE CLASSIFICATION
+
+Before any feature engineering or model routing, classify every SKU×store combination weekly. Classification determines the loss function, model path, and sensing behavior.
+
+### Four-class taxonomy
+
+| Demand Type | Zero Ratio | CV (non-zero weeks) | Characteristics |
+|---|---|---|---|
+| **Smooth** | < 20% | < 0.5 | Regular, predictable — standard model pipeline |
+| **Erratic** | < 20% | ≥ 0.5 | Irregular timing, high variance — ensemble needed |
+| **Intermittent** | ≥ 20% | < 0.5 | Sparse but consistent when it occurs — Croston routing |
+| **Lumpy** | ≥ 20% | ≥ 0.5 | Sparse AND high variance — hardest to forecast |
+
+Where CV = std(non-zero demand weeks) ÷ mean(non-zero demand weeks).
+
+### Routing decisions per type
+
+| Type | Primary Model | Loss Function | Sensing Alpha |
+|---|---|---|---|
+| Smooth | TFT + LightGBM | Quantile (Pinball) | 0.80 |
+| Erratic | TFT + LightGBM ensemble | Quantile (Pinball) | 0.60 |
+| Intermittent | LightGBM + Croston decomposition | Tweedie | 0.70 |
+| Lumpy | LightGBM fallback / Cold Start | Tweedie | 0.50 |
+
+### Croston decomposition for intermittent and lumpy
+
+Instead of forecasting units directly, decompose into two separate sub-problems:
+- **Demand interval model:** How many weeks between non-zero demand events?
+- **Demand magnitude model:** When demand occurs, how many units?
+
+```
+croston_forecast = magnitude_estimate ÷ interval_estimate
+```
+
+This is the industry-standard approach used by RELEX and ToolsGroup for sparse fashion items. It prevents the model from converging to "always predict near zero" and failing to capture real demand bursts.
+
+### Tweedie loss for zero-inflated distributions
+
+For intermittent and lumpy types, use Tweedie distribution loss:
+- Handles zero-inflated distributions natively
+- Does not over-penalize zero predictions when zeros are genuine
+- Power parameter `p` ∈ (1, 2) — tune per category: closer to 1 for count-like demand, closer to 2 for highly sparse demand
+- LightGBM natively supports `objective = "tweedie"`
+
+### Re-classification cadence
+
+Classify weekly as history accumulates. A new product starts as Cold Start, graduates to Intermittent, then potentially Smooth over 8–12 weeks. Never lock a SKU to a demand type permanently.
+
+***
+
+## PART 3: COMPLETE FEATURE LIST
+
+### Group 1: Calendar & Time — MANDATORY
+
+| Feature | Description | Notes |
+|---|---|---|
+| `week_of_year` | 1–52 | Raw integer |
+| `month` | 1–12 | Raw integer |
+| `quarter` | 1–4 | Raw integer |
+| `year` | 2020, 2021… | Trend component |
+| `fiscal_week` | Retailer's own fiscal calendar | Often outperforms standard calendar |
+| `is_weekend` | 0/1 | Higher footfall |
+| `is_month_start` | 0/1 | Paycheck effect |
+| `is_month_end` | 0/1 | Budget exhaustion |
+| `is_quarter_end` | 0/1 | Corporate buying |
+| `week_sin` / `week_cos` | sin(2π×week/52) / cos(2π×week/52) | **Mandatory cyclical encoding** |
+| `month_sin` / `month_cos` | sin(2π×month/12) / cos(2π×month/12) | **Mandatory cyclical encoding** |
+
+**Why cyclical encoding is mandatory:** Raw week numbers create false distance. Week 52 and week 1 are 1 day apart in reality but appear 51 steps apart to the model. Sin/cos encoding wraps the calendar correctly so week-boundary transitions are smooth.
+
+***
+
+### Group 2: Holiday & Event — HIGH IMPACT
+
+| Feature | Description |
+|---|---|
+| `is_public_holiday` | National public holidays |
+| `is_regional_holiday` | State or region-specific holidays |
+| `days_before_holiday` | Integer: 1, 2, 3 days before major holidays |
+| `days_after_holiday` | Post-holiday demand correction |
+| `is_festival_week` | Diwali, Eid, Christmas, Holi, Navratri etc. |
+| `festival_importance_score` | 1 (minor) → 5 (major national) — not all festivals have equal demand impact |
+| `is_sale_event` | Black Friday, EOSS, Republic Day Sale, IPL Sale |
+| `days_before_sale_event` | Pre-sale stockpiling signal |
+| `days_after_sale_event` | Post-sale demand slump |
+| `is_payday_week` | 1st or last week of month |
+
+***
+
+### Group 3: Lag Features — HIGHEST SINGLE-GROUP IMPACT
+
+| Feature | Description |
+|---|---|
+| `lag_1w` | Demand last week |
+| `lag_2w` | Two weeks ago |
+| `lag_4w` | One month ago |
+| `lag_8w` | Two months ago |
+| `lag_13w` | One quarter ago |
+| `lag_26w` | Half year ago |
+| `lag_52w` | **Same week last year — single most predictive feature in retail** |
+| `ewm_span3` | Exponential weighted mean, span=3 weeks (momentum / short memory) |
+| `ewm_span8` | Medium memory signal |
+| `ewm_span26` | Long memory signal |
+
+**Critical rule on multi-horizon forecasting:** All lags refer to known history only. `lag_1w` is valid even for a T+8 forecast — it always refers to the last known week, not a recursive future prediction. Do not restrict lags based on forecast horizon. Do not use future predictions recursively as lag inputs.
+
+***
+
+### Group 4: Rolling Window Statistics — MANDATORY
+
+| Feature | Description |
+|---|---|
+| `roll_mean_4w` | Short-term demand baseline |
+| `roll_mean_8w` | Medium baseline |
+| `roll_mean_13w` | Quarterly baseline |
+| `roll_mean_26w` | Half-year baseline |
+| `roll_median_4w` | Robust to outliers — preferred over mean for noisy SKUs |
+| `roll_median_13w` | Quarterly robust baseline |
+| `roll_std_4w` | Short-term volatility |
+| `roll_std_13w` | Quarterly volatility — direct input to safety stock formula |
+| `roll_max_4w` | Peak demand signal |
+| `roll_min_4w` | Trough demand signal |
+| `trend_signal` | `roll_mean_4w − roll_mean_13w` — positive = rising demand |
+| `normalized_demand` | `demand ÷ max(roll_mean_13w, 1.0)` — removes scale bias, enables global cross-SKU learning |
+| `log_demand` | `log1p(corrected_demand)` — for sparse and heavy-tailed distributions |
+
+**Division safety rule:** Always use `max(roll_mean_13w, epsilon)` where epsilon = 1.0 for unit demand. Never divide by a mean that could be zero or near-zero. This is one of the most common silent bugs in retail feature pipelines — it produces inf/NaN features that corrupt model training without obvious error messages.
+
+***
+
+### Group 5: Price & Promotion — HIGH IMPACT
+
+| Feature | Description |
+|---|---|
+| `unit_price` | Current selling price |
+| `original_price` | RRP / MRP |
+| `discount_pct` | (original − current) ÷ original |
+| `is_on_promotion` | 0/1 flag |
+| `promotion_type` | Percentage off / BOGO / Bundle / GWP (encoded) |
+| `weeks_on_promotion` | Duration of current running promotion |
+| `price_vs_category_avg` | Relative price positioning — cheap or expensive vs category peers? |
+| `price_change_lag1` | Did price change vs last week? (0/1) |
+| `cumulative_promo_weeks` | Total promo weeks in past 13 weeks |
+| `price_elasticity` | Log-log rolling regression of log(demand) ~ log(price) over 13 non-promo weeks. Fallback to category-level if insufficient data |
+| `promo_competition_index` | Count of similar SKUs on promotion last week (cannibalization signal) |
+
+**Drop `promo_depth`** — it is redundant with `discount_pct` + `unit_price` together. Keeping all three adds collinearity without incremental signal.
+
+**Elasticity computation rule:** Exclude promotional weeks from the elasticity regression entirely. Promotional demand is driven by visibility and urgency, not price sensitivity. Using promo weeks conflates these signals and produces noisy, unstable elasticity estimates. Use log-log regression (not raw Δdemand/Δprice), which is more stable and interpretable.
+
+***
+
+### Group 6: Inventory & Stock — DANGEROUS, STRICT LIMITS
+
+This is the most misused group. Low stock causes low recorded sales, which causes the model to learn "this SKU has low demand." That is exactly the corruption being corrected. Every feature in this group has a controlled scope.
+
+| Feature | Allowed In | Forbidden From |
+|---|---|---|
+| `is_stockout` | Demand Correction Engine, Auxiliary Model | ❌ Main demand model |
+| `is_constrained` | Auxiliary Model only | ❌ Main demand model |
+| `constraint_severity` | Demand Correction Engine | ❌ Main demand model |
+| `stockout_weeks_last_4w` | Auxiliary Model | ❌ Main demand model |
+| `stock_cover_weeks` | Inventory Optimization Engine only | ❌ Both demand models |
+| `stock_on_hand` | Nowhere in any model | ❌ All models |
+| `in_transit_units` | Inventory Optimization Engine only | ❌ Both demand models |
+
+***
+
+### Group 7: Product Attributes — STRONG
+
+| Feature | Description |
+|---|---|
+| `category` | Tops / Bottoms / Footwear / Accessories |
+| `subcategory` | T-shirts / Jeans / Sneakers |
+| `brand` | Brand name |
+| `gender` | Men / Women / Unisex / Kids |
+| `age_group` | Adult / Junior / Baby |
+| `color_family` | Red / Blue / Neutral / Multi |
+| `size_bucket` | XS-S / M-L / XL+ |
+| `material` | Cotton / Synthetic / Blend |
+| `price_tier` | Budget / Mid / Premium / Luxury |
+| `is_basic` | Core replenishment item (0/1) |
+| `is_fashion` | Trend-driven item (0/1) |
+| `is_seasonal` | Season-specific item (0/1) |
+| `style_embedding` | Dense learned vector from product attribute encoder — enables Cold Start demand transfer for new SKUs before any sales history exists |
+
+**Encoding:** For LightGBM — label encode or leave as categorical (native support). For TFT — entity embeddings (built-in, learns the representation). Raw integer IDs for `store_id` or `sku_id` must never be used as-is — they carry no ordinal meaning.
+
+***
+
+### Group 8: Store Attributes — IMPORTANT
+
+| Feature | Description |
+|---|---|
+| `store_format` | Mall / High Street / Outlet / Kiosk |
+| `store_size_sqft` | Floor area in square feet |
+| `store_tier` | Tier 1 / Tier 2 / Tier 3 city |
+| `store_region` | North / South / East / West |
+| `store_age_years` | Maturity of store |
+| `avg_daily_footfall` | Foot traffic baseline |
+| `store_cluster` | ML-derived cluster from k-means on (footfall, format, tier, revenue profile). New stores assigned to nearest cluster from attributes alone before history exists |
+
+***
+
+### Group 9: Product Lifecycle — HIGH IMPACT IN FASHION
+
+| Feature | Description |
+|---|---|
+| `weeks_since_launch` | Age of product in weeks |
+| `is_new_product` | < 4 weeks since launch (0/1) |
+| `is_end_of_life` | Clearance / sunset phase (0/1) |
+| `life_cycle_stage` | Launch / Growth / Maturity / Decline (encoded) |
+| `weeks_remaining_in_season` | Fashion season countdown |
+| `sell_through_rate` | Cumulative sales up to T ÷ initial inventory — **strictly past data only** |
+
+**Critical leakage rule on sell-through:** Always compute as cumulative sales up to week T divided by initial inventory. Never use total season sell-through — that uses future sales data. This is one of the most common and damaging leakage errors in retail forecasting because validation scores look fine but production accuracy collapses.
+
+***
+
+### Group 10: Cross-Store & Cross-SKU — HIGH RISK IF WRONG
+
+| Feature | Description |
+|---|---|
+| `category_demand_store_lag1` | Total category demand at this store last week |
+| `brand_demand_store_lag1` | Brand-level demand at this store last week |
+| `style_demand_region_lag1` | This style across all stores in region last week |
+| `store_total_demand_lag1` | Total store demand (all SKUs) last week |
+| `similar_sku_lag1` | Average demand of top-3 most similar SKUs last week |
+| `promo_competition_index` | Count of similar SKUs on promotion last week |
+
+**Non-negotiable rule:** Every cross-entity feature must be lagged by at least 1 week without exception. Using current-week cross-entity features is future leakage. This is a silent error — training and validation scores will look excellent, and production accuracy will fail. There is no exception to this rule.
+
+***
+
+### Group 11: External / Exogenous — CONDITIONAL
+
+| Feature | Notes | Best Categories |
+|---|---|---|
+| `temperature` | Weekly avg at store city level | Apparel, seasonal |
+| `rainfall_mm` | Weekly precipitation | Footwear, outdoor |
+| `weather_anomaly` | Deviation from historical norm for that week/city | Any seasonal |
+| `google_trends_score` | Search interest for style / category | Fashion |
+| `local_event_flag` | IPL match, concert, fair near store | All |
+| `school_holiday_flag` | State school holiday weeks | Kids, family |
+| `competitor_promo_flag` | Major competitor running a sale | All |
+
+**Include only if ALL three conditions are met:**
+1. Data is reliable and consistently available for every store — no gaps
+2. Granularity is city-level or finer — country-level weather for a local store adds noise, not signal
+3. Feature proves positive out-of-sample signal — not just in-sample or validation
+
+If any condition fails, drop the feature entirely. Unreliable external data degrades accuracy rather than improving it.
+
+***
+
+### Group 12: Demand Sensing — SHORT-TERM ONLY (T+1 / T+2)
+
+These are **not** base model training features. They are used exclusively in the Demand Sensing Layer post-inference on short horizons only.
+
+| Feature | Description |
+|---|---|
+| `recent_sales_trend` | EWM of last 3 weeks corrected demand |
+| `demand_acceleration` | `lag_1w − lag_2w` — is demand rising or falling? |
+| `anomaly_score` | Z-score of last week vs rolling mean |
+
+***
+
+### Group 13: Lead Time & Replenishment — NEW IN v6
+
+| Feature | Description | Where Used |
+|---|---|---|
+| `lead_time_days` | Supplier lead time in days | Feature space + Inventory Engine |
+| `lead_time_variability` | Std deviation of historical lead times | Inventory Engine (safety stock) |
+| `days_since_last_replenishment` | Days since last stock arrival at store | Feature space |
+| `replenishment_frequency` | Average replenishment cycle in days | Feature space |
+| `coverage_at_forecast_time` | Weeks of stock on hand at forecast date | TFT static covariate only — NOT a trainable demand predictor |
+
+**Rule on `coverage_at_forecast_time`:** This is planning context, not a demand signal. Feed it into TFT's static covariates (contextual input) only. Never allow it to be a trainable feature in LightGBM or BiLSTM — it encodes supply constraints that corrupt demand learning.
+
+***
+
+## PART 4: LOSS FUNCTION SELECTION
+
+This is the mechanism that connects model training to business objectives.
+
+### Pinball (Quantile) Loss — for smooth and erratic SKUs
+
+```
+Pinball Loss(q, y_true, y_pred):
+    e = y_true - y_pred
+    loss = q × e        if e > 0  (underprediction)
+         = (q − 1) × e  if e ≤ 0  (overprediction)
+```
+
+| Quantile | Interpretation | Business Use |
+|---|---|---|
+| q = 0.10 → P10 | 90% of outcomes fall above | Minimum viable stock |
+| q = 0.50 → P50 | Median forecast | Base allocation quantity |
+| q = 0.90 → P90 | 90% of outcomes fall below | Safety stock upper bound |
+
+### Cost-aware quantile adjustment
+
+Do not use fixed q = 0.50 as your "base" forecast. Align it with business cost structure:
+
+| Business Context | Adjusted q | Effect |
+|---|---|---|
+| High-margin fashion, peak season | q = 0.67 | Penalizes underprediction (stockout) 2× more |
+| End of season / clearance | q = 0.33 | Penalizes overprediction (overstock) 2× more |
+| Basics / replenishment | q = 0.60 | Mild stockout penalty |
+| Neutral / unknown | q = 0.50 | Symmetric |
+
+This is mathematically equivalent to asymmetric loss weights (`w_under / w_over` ratio) and is cleaner to implement natively in TFT and LightGBM quantile objectives.
+
+### Per-model implementation
+
+| Model | Quantile Implementation |
+|---|---|
+| **TFT** | Train once, native multi-quantile output. Set `output_size = [0.1, 0.5, 0.9]` in config. Outputs all quantiles simultaneously across all horizons. |
+| **LightGBM** | Train three separate models. `objective = "quantile"`, `alpha = 0.1 / 0.5 / 0.9`. Three inference calls per SKU×store×week. |
+| **BiLSTM** | Monte Carlo Dropout at inference — N forward passes with dropout active → distribution of predictions → take 10th / 50th / 90th percentiles. |
+| **Intermittent / Lumpy** | `objective = "tweedie"`, power `p` tuned per category (1 < p < 2). |
+
+### Quantile calibration check — mandatory post-training
+
+After training, validate calibration on held-out test set:
+- ~10% of actuals should fall below P10
+- ~50% of actuals should fall below P50
+- ~90% of actuals should fall below P90
+
+If these percentages are significantly off, the model is miscalibrated. Recalibrate using isotonic regression or Platt scaling applied to the raw quantile outputs.
+
+***
+
+## PART 5: MODEL ARCHITECTURE STRATEGY
+
+### Model hierarchy
+
+| Priority | Model | When Active |
+|---|---|---|
+| 🥇 Primary | TFT (Temporal Fusion Transformer) | Dense history (≥ 26 weeks), complex multi-horizon, global cross-SKU learning |
+| 🥈 Always-on | LightGBM | Every segment — sparse data, fast retraining, stability anchor in ensemble |
+| 🥉 Optional | BiLSTM | Only if it proves incremental value on a specific segment in out-of-sample evaluation. Drop otherwise. |
+
+### SKU routing by history depth
+
+| History Available | Model Route | Loss |
+|---|---|---|
+| ≥ 26 weeks | TFT primary + LightGBM complement | Quantile (adjusted by demand type) |
+| 8–25 weeks | LightGBM only | Quantile or Tweedie |
+| < 8 weeks | Cold Start Engine | Similarity-weighted demand transfer |
+
+### Dynamic ensemble — not static weights
+
+```
+if data_density == high AND volatility == moderate:
+    weight_TFT ↑, LightGBM as stabilizer
+
+if data_density == low OR zero_ratio > 20%:
+    weight_LightGBM ↑, TFT off or minimal contribution
+
+if high promo intensity AND complex seasonal patterns:
+    trial BiLSTM — keep only if it beats TFT on out-of-sample segment test
+
+Ensemble weight assignment:
+    learn segment-wise stacking weights from historical residuals
+    meta-learner (LightGBM L2) decides per segment which model to trust more
+```
+
+### LLM role — orchestrator, not forecaster
+
+**LLM SHOULD do:**
+- Forecast debugging: why did error spike for Store X, Style Y, Week Z?
+- Feature discovery: detect patterns in residuals, propose new features
+- Drift monitoring: watch accuracy trends, trigger retraining alerts
+- Planner copilot: explain forecasts in natural language, surface allocation rationale
+- What-if simulation: price change scenarios, promotional impact estimates
+- Policy learning: synthesize validated planner overrides into machine-executable feature rules
+
+**LLM SHOULD NOT do:**
+- Directly predict demand values in the inference loop
+- Replace ML models at any stage
+- Be trusted for numerical precision without model validation backing
+
+***
+
+## PART 6: COLD START ENGINE — Full Operational Algorithm
+
+### Problem
+New SKUs have no sales history. Without a cold start system, the model defaults to zero or naive predictions. New launches are often the highest-revenue SKUs — a failed cold start causes the largest stockouts and overstock events of the entire season.
+
+### Full 5-step algorithm
+
+**Step 1: Build embedding space**
+Train a product encoder on all historical SKUs using their attributes (category, subcategory, price tier, color, material, gender, age group). Each SKU becomes a dense vector in embedding space. This encoder is retrained monthly.
+
+**Step 2: Find nearest neighbors for new SKU**
+At launch, compute cosine similarity between the new SKU's attribute embedding and all historical SKUs with sufficient demand history:
+
+```
+similarity_score(new_sku, historical_sku_i) =
+    cosine(embedding_new, embedding_i)
+```
+
+Select top-K most similar historical SKUs (K = 5–10). Filter for history length ≥ 13 weeks.
+
+**Step 3: Transfer demand via similarity-weighted average**
+
+```
+transferred_demand_week_t =
+    Σ (similarity_score_i × demand_history_i_week_t)
+    ──────────────────────────────────────────────────
+               Σ similarity_score_i
+```
+
+This gives a demand curve shape from historically similar products.
+
+**Step 4: Scale by launch context**
+
+Adjust the transferred curve by three scaling factors:
+- **Price ratio:** `new_sku_price ÷ weighted_avg_price_of_similar_skus`
+- **Store tier alignment:** If reference SKUs were measured in different store tiers, apply store tier demand multiplier
+- **Season alignment:** If reference SKUs were measured in a different season, apply seasonal index from category-store history
+
+**Step 5: Graduation schedule**
+
+| Phase | Weeks Since Launch | Forecast Source |
+|---|---|---|
+| Cold Start | 0–3 weeks | 100% transferred demand |
+| Blend Phase 1 | 4–5 weeks | 70% transferred + 30% actual |
+| Blend Phase 2 | 6–7 weeks | 40% transferred + 60% actual |
+| Graduation | 8+ weeks | 100% standard model routing |
+
+***
+
+## PART 7: DEMAND SENSING LAYER
+
+Applied only on T+1 and T+2 horizons after base model inference. T+3 and beyond are not adjusted by sensing.
+
+### Sensing blend formula
+
+```
+final_forecast = α × model_forecast + (1 − α) × recent_trend
+```
+
+### Adaptive alpha — do not use static values
+
+| Condition | Alpha Value | Reasoning |
+|---|---|---|
+| Low CV (< 0.5) — stable demand | 0.80 | Trust the model heavily |
+| High CV (≥ 0.5) — volatile demand | 0.60 | Recent trend carries more signal |
+| Active promotion week | → 0.80 | Model was trained on promo patterns — trust it |
+| Intra-week sensing active | Dynamically computed | See Part 8 |
+
+### Three mandatory overcorrection guards
+
+**Guard 1 — Spike detection:**
+If z-score of last week > 2.5, replace last week's value with rolling median (4-week) before computing `recent_trend`. A single anomalous week must not corrupt the sensing signal.
+
+**Guard 2 — Correction bound:**
+Cap sensing adjustment at ±30% of the model forecast. Sensing should nudge, never override.
+
+**Guard 3 — Promo week protection:**
+During promotional weeks, increase alpha toward 0.80 even if CV is high. The model was explicitly trained on historical promo patterns and is more reliable than raw recent trend during promotions.
+
+***
+
+## PART 8: INTRA-WEEK ADAPTATION LAYER
+
+Applied mid-week only, for Segment A (high-volume) SKUs only, during high-velocity periods (peak events, sale events, festival launches).
+
+### Activation conditions — ALL must be true
+
+1. SKU is Segment A (top-volume by corrected demand)
+2. Minimum 3 days of current-week data available
+3. Current week is a sale event, festival, or anomaly-flagged week
+
+### Adaptation formula
+
+```
+expected_daily_rate = P50_weekly_forecast ÷ days_in_week
+
+actual_velocity = ewm(daily_sales_days_1_to_N, span=3)
+
+velocity_ratio = actual_velocity ÷ expected_daily_rate
+
+if velocity_ratio > 1.5:   # demand running hot
+    intra_week_factor = min(velocity_ratio, 2.0)   # hard cap at 2×
+    adjusted_forecast = P50_forecast × intra_week_factor
+
+elif velocity_ratio < 0.6: # demand running cold
+    adjusted_forecast = P50_forecast × velocity_ratio
+
+else:                       # normal range — do not adjust
+    adjusted_forecast = P50_forecast
+```
+
+### Hard rules for intra-week adaptation
+
+- Cap adjustment at **±40%** of base weekly forecast
+- Never activate on Intermittent or Lumpy SKUs — daily noise triggers false corrections
+- Flag all intra-week adjustments for LLM diagnostic review
+- **Never** feed intra-week adjusted forecasts back into model training as ground truth — they are operational corrections, not demand truth
+
+***
+
+## PART 9: FEEDBACK LOOP ARCHITECTURE — THREE CHANNELS
+
+### Problem with naive feedback
+Simply feeding planner override errors into model training creates three risks: learning planner biases as ground truth; conflating one-off corrections with systematic errors; instability from overrides driven by non-demand reasons (allocation politics, store manager preferences, logistics constraints).
+
+### Channel 1: Systematic bias detection
+
+```
+bias_signal =
+    rolling_mean_8w(override_error)
+    grouped by (category, store_tier, season)
+
+where:
+    override_error = planner_adjustment − model_prediction
+```
+
+If `|bias_signal| > threshold` for 3+ consecutive weeks → signal is systematic, not noise → feed into model as `bias_correction_feature` for that segment → also flag segment for retraining priority.
+
+### Channel 2: Validated supervised signal
+
+After the override week, compare override prediction to actual demand:
+
+```
+if |actual − planner_override| < |actual − model_prediction|:
+    → planner was more accurate → flag as validated override
+    → add to supervised training signal
+
+else:
+    → model was more accurate → discard override
+    → log for planner calibration feedback
+```
+
+Only validated overrides become training data. This prevents the feedback loop from learning planner noise as signal.
+
+### Channel 3: LLM policy extraction
+
+LLM agent reads validated override patterns on a weekly basis:
+- Example: "Planners consistently increase forecast for Tier-1 stores in festival week 3 of Diwali by ~35%"
+- Converts pattern into a feature proposal: add `festival_importance_score × store_tier_weight` interaction term
+- New feature proposal enters feature discovery backlog for next model cycle
+
+***
+
+## PART 10: FULL SYSTEM LAYERS
+
+### Layer 1: Raw Data Ingestion
+Transactions (daily), stock levels (daily), promotions (weekly), prices (daily), calendar, product attributes (static), store attributes (static).
+
+### Layer 2: Demand Correction Engine
+Reconstructs true demand from stockout-censored sales. Uses 3-tier velocity hierarchy. Outputs `corrected_demand` — the only valid training target. Runs weekly. Also computes constraint flags for the Auxiliary Model.
+
+### Layer 3: SKU Segmentation & Demand Type Classification
+Routes every SKU×store to Smooth / Erratic / Intermittent / Lumpy classification. Simultaneously assigns A/B/C/Cold Start volume segment. Runs weekly. Re-routes as history accumulates.
+
+### Layer 4: Feature Engine
+Computes all 13 feature groups from Part 3. Every feature is time-bounded to data strictly available before week T. Cyclical encoding applied to all time-period features. Epsilon guards on all normalizations. Cross-entity features lagged ≥ 1 week without exception.
+
+### Layer 5: Cold Start Engine
+Activated for new products and new stores. Computes embedding-based demand transfer. Blends transferred demand with actuals through graduation schedule.
+
+### Layer 6: Ensemble Inference Layer
+TFT + LightGBM (+ optional BiLSTM) with dynamic segment-wise stacking weights. Meta-learner learns weights from historical residuals. Outputs raw probabilistic distribution per SKU×store×week.
+
+### Layer 7: Demand Sensing Layer
+Applies adaptive sensing blend on T+1/T+2 only. Three mandatory overcorrection guards. Does not affect T+3+ forecasts.
+
+### Layer 8: Intra-Week Adaptation Layer
+Mid-week correction for Segment A SKUs during peak events only. Hard guards on cap, minimum data, and no training feedback from adjusted values.
+
+### Layer 9: Hierarchical Reconciliation
+Ensures forecast consistency across the full planning hierarchy:
+
+```
+Brand → Category → Subcategory → Style → SKU × Store
+```
+
+Use **MinT (Minimum Trace) reconciliation** as default — it minimizes total forecast error across all levels simultaneously. Do not use bottom-up alone. Without reconciliation, the sum of style-level forecasts will not match category-level forecasts, which destroys planning trust and breaks budget processes.
+
+### Layer 10: Probabilistic Forecast Output
+P10 / P50 / P90 per SKU×store×week (after reconciliation).
+
+```
+P50 → base allocation quantity
+P90 − P50 → uncertainty buffer → safety stock sizing input
+P10 → minimum viable stock threshold
+```
+
+### Layer 11: Inventory Optimization Engine
+Uses probabilistic forecast output + auxiliary stockout probability:
+
+```
+Safety stock = Z(service_level) × demand_std × √(lead_time)
+Reorder point = (P50_demand × lead_time_days) + safety_stock
+```
+
+Operates multi-echelon: Distribution Centre → Regional Hub → Store. Cost function is asymmetric and category-configurable: higher penalty on stockouts vs overstock for high-margin items; reverse for clearance.
+
+### Layer 12: Store Allocation Recommendations
+Final actionable output. Daily cadence. Per-store replenishment orders and allocation quantities. Includes natural language explanation from LLM agent for planner review.
+
+***
+
+## PART 11: CRITICAL RULES — WHAT TO DO
+
+1. Always compute demand correction — not just at zero stock. Partial stockouts are equally corrupting.
+2. Use corrected demand as target, always. Raw sales are never the target.
+3. Classify demand type (Smooth / Erratic / Intermittent / Lumpy) before any model routing.
+4. Use Tweedie loss for Intermittent and Lumpy SKUs. Use Quantile loss for Smooth and Erratic.
+5. Adjust quantile `q` by business cost context — do not always use q = 0.50 as your base.
+6. Lag all cross-entity features by at least 1 week without exception.
+7. Compute sell-through rate strictly from cumulative past data up to week T only.
+8. Apply cyclical encoding to all time-period features (week, month, day of year).
+9. Use log1p transformation for sparse and heavy-tailed demand distributions.
+10. Protect normalized demand with epsilon denominator guard at every division.
+11. Exclude promo weeks from price elasticity regression.
+12. Drop `promo_depth` — redundant with `discount_pct` + `unit_price`.
+13. Use top-K cosine similarity with demand transfer and scaling for cold start.
+14. Graduate cold start at 4–6 weeks with blended demand, full graduation at 8+ weeks.
+15. Use adaptive sensing alpha — never a fixed constant.
+16. Activate spike z-score guard before every sensing computation.
+17. Cap all sensing adjustments at ±30% of model forecast.
+18. Use only validated planner overrides as supervised signals — not all overrides.
+19. Use MinT hierarchical reconciliation post-inference, not bottom-up alone.
+20. Run champion-challenger model comparison before promoting any model change to production.
+21. Monitor data drift and concept drift as separate signals — they have different fixes.
+22. Re-classify SKU demand type weekly as history accumulates.
+23. Activate intra-week adaptation only for Segment A SKUs with ≥ 3 days of data.
+24. Cap intra-week adaptation at ±40% of base weekly forecast.
+25. Run quantile calibration check post-training on held-out test set.
+26. Run SHAP-based feature pruning before every training cycle — drop low-importance and high-redundancy features.
+
+***
+
+## PART 12: CRITICAL RULES — WHAT NOT TO DO
+
+| ❌ Error | Why It Destroys Accuracy |
+|---|---|
+| Use raw unit_sales as target | Stockouts censor the signal — model learns "low demand" for constrained SKUs |
+| Use current-week cross-entity features | Silent future leakage — great validation, production failure |
+| Use `stock_on_hand` in demand model | Directly encodes supply constraint into demand prediction |
+| Use total season sell-through rate | Uses future sales data — catastrophic leakage |
+| Use raw week numbers without cyclical encoding | Week 52 and week 1 appear 51 steps apart instead of 1 |
+| Use static sensing alpha | Loses all adaptability to demand volatility |
+| Let single spike propagate through sensing | One bad week corrupts sensing blend for 2–3 weeks |
+| Train on raw features without SHAP pruning | Silent overfitting to noise features at scale |
+| Use promo weeks in elasticity regression | Conflates visibility-driven demand with price sensitivity |
+| Treat BiLSTM as mandatory | It is experimental — only keep with evidence it beats TFT |
+| Let LLM directly forecast demand | LLMs have no time-series grounding — they hallucinate units |
+| Use country-level external data for store forecasting | Granularity mismatch creates noise instead of signal |
+| Ignore cold start | New launches are highest-revenue SKUs — a cold start failure is the most expensive error |
+| Skip hierarchical reconciliation | Sum of style forecasts ≠ category forecast → planning trust collapses |
+| Feed intra-week adjustments back as training ground truth | Operational corrections are not demand truth |
+| Feed unvalidated planner overrides into training | Learns planners' biases and political adjustments as ground truth |
+| Treat Intermittent SKUs as continuous demand | Model converges to zero predictions, missing all demand bursts |
+| Report only aggregate accuracy | A bad segment hidden in aggregate looks like system health |
+| Skip quantile calibration check | Miscalibrated P10/P90 makes safety stock sizing meaningless |
+| Hard-lock a SKU to its demand type | A new product grows from Cold Start to Smooth — re-classify weekly |
+
+***
+
+## PART 13: PERMANENT WATCH LIST
+
+### Data quality watches
+
+| Watch Signal | Problem It Reveals |
+|---|---|
+| Missing weeks in transaction history | Fill with zero + stockout flag — never drop. Missing ≠ zero demand. |
+| Sudden price changes without promo flag | Data entry error vs real change — validate before using in elasticity |
+| Store openings and closings | Cold start triggers — must activate cold start routing |
+| Assortment changes | New SKU launches, discontinuations, relaunches — affects lifecycle features |
+| Promotion calendar completeness | Missing promo flags are silent corruption — most damaging data quality error |
+| Lead time volatility spikes | Supplier disruption — safety stock formula needs recalculation |
+
+### Model health watches
+
+| Watch Signal | What It Means |
+|---|---|
+| PSI or KS test per feature (weekly) | Data drift — input feature distributions are shifting |
+| Rolling WAPE/MAPE worsening by segment | Concept drift — model accuracy is degrading in that segment |
+| Sensing delta magnitude trending upward | Sensing is correcting too much — base model may be stale |
+| Quantile calibration drift (P10/P90 coverage) | Model is losing probabilistic calibration — safety stock is now unreliable |
+| Cold start graduation failure rate | Embedding similarity quality degrading — recheck encoder retraining |
+| Correction quality per SKU tier | Velocity estimates becoming unstable — check velocity hierarchy logic |
+
+### Business alignment watches
+
+| Watch Signal | What It Means |
+|---|---|
+| Planners consistently overriding one category/store | Model has a systematic blind spot — prioritize for retraining |
+| Service level not improving despite accuracy improvement | Inventory optimization parameters need recalibration |
+| Excess inventory not declining despite lower WAPE | P90 buffer logic is too conservative — check safety stock multipliers |
+| Feedback Channel 2 validation rate declining | Planners are becoming less calibrated — or model has improved past them |
+
+***
+
+## PART 14: EXECUTION CADENCE
+
+| Layer / Task | Frequency |
+|---|---|
+| Data ingestion | Daily |
+| Demand correction | Weekly |
+| Demand type classification / SKU re-routing | Weekly |
+| Feature engineering | Weekly |
+| Cold start routing for new product launches | On new product launch event |
+| Model retraining | Weekly (full) + event-triggered (drift alert) |
+| Quantile calibration check | Post every retraining |
+| Demand sensing blend | Weekly (T+1/T+2 only) |
+| Intra-week adaptation | Mid-week (Segment A, event weeks only) |
+| Hierarchical reconciliation | Weekly post-inference |
+| Inventory optimization | Daily |
+| Store allocation recommendations | Daily |
+| Data drift monitoring (PSI/KS) | Weekly |
+| Concept drift monitoring (WAPE trend) | Weekly |
+| Feedback loop validation (Channel 2) | Weekly |
+| LLM agent diagnostics & policy extraction | Continuous |
+| Champion-challenger model evaluation | Monthly |
+
+***
+
+## PART 15: VALIDATION PROTOCOL & ACCURACY TARGETS
+
+### Evaluation metrics — use all three together
+
+| Metric | Purpose |
+|---|---|
+| WAPE / MAPE | Business communication — % error in plain language |
+| MASE | Technical comparison across SKUs — scale-invariant, avoids division by zero |
+| Service level / stockout rate | Operational impact — what the business actually cares about |
+
+Never report accuracy using only one metric. WAPE alone can hide segment failures. Service level alone hides model quality issues.
+
+### Validation split — time-series only
+
+- Use rolling-origin (walk-forward) cross-validation — never random splits
+- Hold out the **last 8–13 weeks** as a pure test window, never trained on
+- Evaluate separately per segment: A/B/C, seasonal vs non-seasonal, new vs mature
+- Evaluate separately per demand type: Smooth / Erratic / Intermittent / Lumpy
+
+### Baseline requirement
+
+Your system must clearly beat both:
+1. **Naive model:** same-week-last-year demand
+2. **Simple seasonal model:** seasonal decomposition baseline
+
+If the system cannot beat the naive model on a specific segment, that segment routes to the fallback model — not the main stack. Complexity is not inherently better.
+
+### Expected outcomes when executed correctly
+
+| Improvement Area | Expected Range |
+|---|---|
+| Forecast error reduction vs heuristic baseline | 20–50% lower WAPE |
+| Stockout event reduction | ~25–30% fewer stockout weeks |
+| Excess inventory cost reduction | 20–30% lower overstock |
+| Service level improvement | +5–15 percentage points |
+
+***
+
+## PART 16: COMPLETE RISK REGISTER
+
+| # | Risk | Cause | Fix |
+|---|---|---|---|
+| 1 | Partial stockout not corrected | Binary correction at zero only | Continuous correction at all constraint levels |
+| 2 | Velocity instability on sparse SKUs | Single SKU rolling mean collapses | 3-tier velocity fallback hierarchy |
+| 3 | Cross-entity feature leakage | Current-week aggregates used | Lag all cross-entity features ≥ 1 week |
+| 4 | Sell-through rate future leak | Full-season STR used | Cumulative past-only STR up to T |
+| 5 | Division by zero in normalization | Rolling mean → 0 on new SKUs | `max(roll_mean_13w, epsilon=1.0)` guard |
+| 6 | Sensing overcorrection on spikes | Single anomalous week enters blend | Z-score guard + replace with median |
+| 7 | Price elasticity noise | Promo weeks included in regression | Exclude promo weeks; use log-log regression |
+| 8 | Feature explosion / silent overfitting | Too many correlated features | SHAP pruning + top-50 feature gate |
+| 9 | Hierarchical inconsistency | Bottom-up only reconciliation | MinT reconciliation post-inference |
+| 10 | No cold start system | New SKUs forecasted as zero | Embedding similarity + demand transfer + graduation |
+| 11 | Intermittent SKU treated as continuous | All SKUs in one pipeline | Classify first; route Intermittent/Lumpy to Croston + Tweedie |
+| 12 | Miscalibrated quantile outputs | Wrong loss or class imbalance in training | Calibration check post-training; isotonic regression if off |
+| 13 | Cold start transfer without scaling | Raw transfer ignores price/season/store | Scale by price ratio × season index × store tier multiplier |
+| 14 | Feedback loop learning planner noise | All overrides used as training signal | Two-channel validated-only feedback |
+| 15 | Intra-week adaptation destabilizing weekly forecast | Applied to wrong segments or too aggressively | Segment A gate + minimum 3 days + ±40% cap |
+
+***
+
+## MASTER SUMMARY — ONE PAGE
+
+```
+═══════════════════════════════════════════════════════════
+TARGET
+  corrected_demand = observed_sales + lost_sales_estimate
+  (continuous correction, not binary — partial stockouts too)
+  dual-target: demand model + auxiliary stockout model
+  integration: final_expected_sales = demand × (1 − stockout_prob)
+
+DEMAND TYPE CLASSIFICATION (before everything else)
+  Smooth    → zero_ratio < 20%, CV < 0.5   → TFT + LightGBM + Quantile loss
+  Erratic   → zero_ratio < 20%, CV ≥ 0.5   → Ensemble + Quantile loss
+  Intermittent → zero_ratio ≥ 20%, CV < 0.5 → Croston + LightGBM + Tweedie loss
+  Lumpy     → zero_ratio ≥ 20%, CV ≥ 0.5   → LightGBM fallback + Tweedie loss
+
+FEATURES — 13 GROUPS
+  Tier 1 (must have):   lags, rolling stats, calendar+cyclical, promo/price
+  Tier 2 (strong):      product/store attributes, lifecycle, lead time
+  Tier 3 (controlled):  cross-SKU lagged only, inventory aux-only, external if clean
+  Tier 4 (advanced):    embeddings, sensing, dual-target bridge, lead time
+
+LOSS FUNCTIONS
+  Smooth / Erratic:     Pinball (Quantile) loss — q tuned per cost context
+  Intermittent / Lumpy: Tweedie loss — p tuned per category
+  Cost-aware base:      q = 0.67 (stockout costly) / q = 0.33 (overstock costly)
+
+MODELS
+  TFT (primary, ≥ 26 weeks)
+  + LightGBM (always-on anchor)
+  + BiLSTM (optional, evidence-required)
+  Dynamic stacking weights per segment from residual meta-learner
+  LLM as orchestrator — debug, discover, monitor, explain, simulate
+
+SYSTEM LAYERS (in order)
+  Raw Data
+  → Demand Correction Engine
+  → Demand Type Classification + SKU Segmentation
+  → Feature Engine (13 groups, all time-bounded)
+  → Cold Start Engine (embedding transfer + graduation)
+  → Ensemble Inference (TFT + LightGBM ± BiLSTM)
+  → Demand Sensing Layer (T+1/T+2 only, 3 guards)
+  → Intra-Week Adaptation (Segment A, event weeks, ±40% cap)
+  → Hierarchical Reconciliation (MinT)
+  → Probabilistic Output (P10 / P50 / P90)
+  → Inventory Optimization (safety stock + reorder point)
+  → Store Allocation Recommendations (daily)
+
+COLD START
+  Cosine similarity in embedding space → top-K nearest historical SKUs
+  Similarity-weighted demand transfer → scaled by price + season + store tier
+  Blend phase 4–7 weeks → full graduation at 8+ weeks
+
+FEEDBACK LOOP (3 channels)
+  Channel 1: systematic bias → bias correction feature
+  Channel 2: validated overrides only → supervised signal
+  Channel 3: LLM policy extraction → feature proposals
+
+TOP 15 RISKS
+  1.  Partial stockout uncorrected       → continuous correction
+  2.  Velocity instability               → 3-tier fallback hierarchy
+  3.  Cross-entity leakage               → lag ≥ 1 week, no exception
+  4.  Sell-through future leak           → cumulative past-only STR
+  5.  Division by zero in normalization  → epsilon guard
+  6.  Sensing spike propagation          → z-score guard + median replace
+  7.  Elasticity noise                   → log-log, exclude promo weeks
+  8.  Feature explosion                  → SHAP pruning + top-50 gate
+  9.  Hierarchical inconsistency         → MinT reconciliation
+  10. No cold start                      → embedding transfer + graduation
+  11. Intermittent as continuous         → Croston + Tweedie routing
+  12. Miscalibrated quantiles            → calibration check post-training
+  13. Cold start without scaling         → price × season × store adjustment
+  14. Feedback learning planner noise    → validated-only Channel 2
+  15. Intra-week destabilization         → segment gate + 3-day minimum + cap
+═══════════════════════════════════════════════════════════
+```
+
+***
+
+Final Expected Response:
+
+
+{
+  "forecast_record": {
+    "metadata": {
+      "forecast_run_id": "RUN-20260405-001",
+      "forecast_generated_at": "2026-04-05T06:00:00Z",
+      "model": "TFT_LightGBM_ensemble",
+      "ensemble_weights": {
+        "TFT": 0.65,
+        "LightGBM": 0.35
+      },
+      "horizon_weeks": 4
+    },
+    "identity": {
+      "sku_id": "SKU-MEN-JEANS-DK-BLUE-32W-30L",
+      "style_code": "JNS-DK-BLUE-001",
+      "store_id": "STORE-MUM-0042",
+      "store_name": "Phoenix Palladium Mumbai",
+      "store_tier": "Tier1",
+      "store_region": "West",
+      "week_start_date": "2026-04-13",
+      "fiscal_week": "FW2026-15"
+    },
+    "demand_type": {
+      "classification": "smooth",
+      "zero_ratio": 0.08,
+      "cv": 0.34,
+      "model_route": "TFT_primary_LightGBM_complement"
+    },
+    "forecast": {
+      "week_1": {
+        "week_start": "2026-04-13",
+        "P10": 28,
+        "P50": 44,
+        "P90": 62
+      },
+      "week_2": {
+        "week_start": "2026-04-20",
+        "P10": 25,
+        "P50": 41,
+        "P90": 58
+      },
+      "week_3": {
+        "week_start": "2026-04-27",
+        "P10": 22,
+        "P50": 38,
+        "P90": 55
+      },
+      "week_4": {
+        "week_start": "2026-05-04",
+        "P10": 20,
+        "P50": 36,
+        "P90": 52
+      }
+    },
+    "sensing_adjustment": {
+      "applied": true,
+      "alpha": 0.78,
+      "adjusted_horizons": [
+        "week_1",
+        "week_2"
+      ],
+      "pre_sensing_p50_week_1": 47,
+      "post_sensing_p50_week_1": 44,
+      "note": "recent trend slightly below baseline",
+      "spike_guard_triggered": false,
+      "correction_within_bound": true
+    },
+    "active_context": {
+      "is_on_promotion": false,
+      "discount_pct": 0.0,
+      "is_festival_week": false,
+      "days_before_holiday": 0,
+      "is_sale_event": false,
+      "season": "Summer",
+      "weeks_since_launch": 38,
+      "life_cycle_stage": "Maturity",
+      "sell_through_rate": 0.61
+    }
+  },
+  "inventory_decision": {
+    "inputs": {
+      "current_stock": 68,
+      "in_transit": 0,
+      "lead_time_days": 10,
+      "lead_time_weeks": 1.43,
+      "service_level": 0.95,
+      "quantile_q_used": 0.60,
+      "cost_context": "high_margin_active_season"
+    },
+    "model_outputs": {
+      "predicted_demand_p50_week_1": 44,
+      "stockout_probability": 0.14,
+      "constraint_risk_level": "low"
+    },
+    "dual_target_bridge": {
+      "formula": "P50 × (1 - stockout_probability)",
+      "calculation": "44 × (1 - 0.14)",
+      "final_expected_sales": 37.84,
+      "rounded": 38
+    },
+    "calculations": {
+      "expected_demand_during_lead_time": {
+        "formula": "P50 × lead_time_weeks",
+        "calculation": "44 × 1.43",
+        "value": 62.92,
+        "rounded": 63
+      },
+      "demand_std": 4.2,
+      "z_score": 1.645,
+      "safety_stock": 9,
+      "reorder_point": 72
+    },
+    "decision": {
+      "reorder_required": true,
+      "reason": "stock(68) < reorder_point(72)",
+      "target_stock_level": 90,
+      "recommended_order_qty": 22
+    }
+  },
+  "allocation_action": {
+    "action_id": "ALLOC-20260405-MUM042-JNS-DK-001",
+    "type": "replenishment",
+    "from_location": "DC-WEST-BHIWANDI",
+    "to_store": "STORE-MUM-0042",
+    "quantity": {
+      "recommended": 22,
+      "min": 15,
+      "max": 30
+    },
+    "post_allocation": {
+      "expected_stock": 90,
+      "coverage_weeks": 2.05
+    },
+    "reconciliation": {
+      "method": "MinT",
+      "status": "consistent"
+    },
+    "planner_interface": {
+      "explanation": "This style is in a stable demand phase at Phoenix Palladium Mumbai. The model forecasts 44 units next week at median demand, with moderate uncertainty and low stockout risk. Current stock is below the reorder point, so 22 units are recommended to restore stock to the target level and maintain about two weeks of cover.",
+      "confidence": "high",
+      "override_allowed": true,
+      "override_reason_codes": [
+        "PLANNER_LOCAL_KNOWLEDGE",
+        "STORE_CAPACITY_CONSTRAINT",
+        "DC_STOCK_SHORTAGE",
+        "COMPETING_SKU_PREFERENCE",
+        "OTHER"
+      ]
+    },
+    "status": "pending_approval"
+  }
+}
+
+This response means that for a specific jeans style at a particular store, the system predicts customers will most likely buy around 44 units next week (with possible demand ranging between 28 and 62), checks current inventory of 68 units against the required safety threshold of 72 units based on demand, uncertainty, and lead time, identifies a risk of stock shortage, and therefore recommends sending 22 additional units so that total stock reaches about 90 units—ensuring roughly two weeks of healthy coverage, minimizing the chance of lost sales, and keeping inventory optimized without overstocking.,
+Notifcation will go like:
+
+For Dark Blue Jeans (32W×30L) at Phoenix Palladium Mumbai next week — we predict demand of 44 units, our stock is running low, so send 22 units from the warehouse now

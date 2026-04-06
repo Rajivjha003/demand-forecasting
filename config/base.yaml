@@ -1,0 +1,18 @@
+project:
+  name: demand_forecasting
+  version: "1.0.0"
+  random_seed: 42
+
+paths:
+  raw_data: "data/01_raw"
+  cleansed_data: "data/02_cleansed"
+  features_data: "data/03_features"
+  inference_data: "data/04_inference"
+  model_artifacts: "artifacts/models"
+  reports: "artifacts/reports"
+  logs: "logs"
+
+runtime:
+  n_jobs: -1
+  verbose: true
+  device: "gpu"

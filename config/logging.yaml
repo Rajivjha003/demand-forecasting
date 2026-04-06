@@ -1,0 +1,9 @@
+# Logging configuration
+
+logging:
+  log_dir: "logs"
+  log_level: "INFO"
+  rotation: "50 MB"
+  retention: "30 days"
+  serialize_json: true
+  console_enabled: true

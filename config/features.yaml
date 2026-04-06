@@ -1,0 +1,157 @@
+# Feature Registry & Gating Rules
+
+identity_columns:
+  - sku_id
+  - style_code
+  - store_id
+  - store_name
+  - week_start_date
+
+target_columns:
+  - corrected_demand_units
+  - observed_sales
+  - lost_sales_estimate
+  - is_constrained_target
+
+auxiliary_model_features:
+  - is_stockout
+  - is_constrained
+  - stockout_weeks_last_4w
+
+forbidden_from_main:
+  - stock_on_hand
+  - in_transit_units
+  - stock_cover_weeks
+  - coverage_at_forecast_time
+  - is_stockout
+  - is_constrained
+  - constraint_severity
+  - stockout_weeks_last_4w
+
+sensing_only:
+  - recent_sales_trend_ewm3
+  - demand_acceleration
+  - anomaly_score_zscore
+
+raw_string_columns:
+  - category
+  - subcategory
+  - brand
+  - gender
+  - age_group
+  - color_family
+  - size_bucket
+  - material
+  - price_tier
+  - product_hierarchy_l1
+  - product_hierarchy_l2
+  - season
+  - festival_name
+  - sale_event_name
+  - promotion_type
+  - store_format
+  - store_tier
+  - store_region
+  - store_city_cluster
+  - store_revenue_tier
+  - life_cycle_stage
+  - demand_type_classified
+  - computed_demand_type
+
+categorical_features:
+  - season_encoded
+  - sale_event_name_encoded
+  - festival_name_encoded
+  - promotion_type_encoded
+  - category_encoded
+  - subcategory_encoded
+  - brand_encoded
+  - gender_encoded
+  - age_group_encoded
+  - color_family_encoded
+  - size_bucket_encoded
+  - material_encoded
+  - price_tier_encoded
+  - product_hierarchy_l1_encoded
+  - product_hierarchy_l2_encoded
+  - store_cluster
+  - store_format_encoded
+  - store_tier_encoded
+  - store_region_encoded
+  - store_city_cluster_encoded
+  - store_revenue_tier_encoded
+  - life_cycle_stage_encoded
+  - demand_type_classified_encoded
+
+static_covariates_tft:
+  - category_encoded
+  - subcategory_encoded
+  - brand_encoded
+  - gender_encoded
+  - age_group_encoded
+  - color_family_encoded
+  - size_bucket_encoded
+  - material_encoded
+  - price_tier_encoded
+  - product_hierarchy_l1_encoded
+  - product_hierarchy_l2_encoded
+  - store_cluster
+  - store_format_encoded
+  - store_tier_encoded
+  - store_region_encoded
+  - store_city_cluster_encoded
+  - store_revenue_tier_encoded
+  - store_size_sqft
+  - store_age_years
+  - style_emb_0
+  - style_emb_1
+  - style_emb_2
+  - style_emb_3
+  - is_basic
+  - is_fashion
+  - is_seasonal
+
+known_covariates_tft:
+  - week_of_year
+  - month
+  - quarter
+  - year
+  - fiscal_week
+  - fiscal_quarter
+  - fiscal_year
+  - season_encoded
+  - is_weekend
+  - is_month_start
+  - is_month_end
+  - is_quarter_start
+  - is_quarter_end
+  - is_year_start
+  - is_year_end
+  - weeks_to_year_end
+  - week_sin
+  - week_cos
+  - month_sin
+  - month_cos
+  - days_in_reporting_week
+  - is_public_holiday
+  - is_regional_holiday
+  - days_before_public_holiday
+  - days_after_public_holiday
+  - is_festival_week
+  - festival_importance_score
+  - is_sale_event
+  - sale_event_name_encoded
+  - festival_name_encoded
+  - days_before_sale_event
+  - days_after_sale_event
+  - is_payday_week
+  - is_school_season
+  - original_price
+  - unit_price
+  - discount_pct
+  - is_on_promotion
+  - promotion_type_encoded
+  - weeks_on_promotion
+  - cumulative_promo_weeks_13w
+  - is_clearance
+  - expected_weekly_footfall

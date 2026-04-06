@@ -1,0 +1,161 @@
+
+Final Expected Response:
+
+
+{
+  "forecast_record": {
+    "metadata": {
+      "forecast_run_id": "RUN-20260405-001",
+      "forecast_generated_at": "2026-04-05T06:00:00Z",
+      "model": "TFT_LightGBM_ensemble",
+      "ensemble_weights": {
+        "TFT": 0.65,
+        "LightGBM": 0.35
+      },
+      "horizon_weeks": 4
+    },
+    "identity": {
+      "sku_id": "SKU-MEN-JEANS-DK-BLUE-32W-30L",
+      "style_code": "JNS-DK-BLUE-001",
+      "store_id": "STORE-MUM-0042",
+      "store_name": "Phoenix Palladium Mumbai",
+      "store_tier": "Tier1",
+      "store_region": "West",
+      "week_start_date": "2026-04-13",
+      "fiscal_week": "FW2026-15"
+    },
+    "demand_type": {
+      "classification": "smooth",
+      "zero_ratio": 0.08,
+      "cv": 0.34,
+      "model_route": "TFT_primary_LightGBM_complement"
+    },
+    "forecast": {
+      "week_1": {
+        "week_start": "2026-04-13",
+        "P10": 28,
+        "P50": 44,
+        "P90": 62
+      },
+      "week_2": {
+        "week_start": "2026-04-20",
+        "P10": 25,
+        "P50": 41,
+        "P90": 58
+      },
+      "week_3": {
+        "week_start": "2026-04-27",
+        "P10": 22,
+        "P50": 38,
+        "P90": 55
+      },
+      "week_4": {
+        "week_start": "2026-05-04",
+        "P10": 20,
+        "P50": 36,
+        "P90": 52
+      }
+    },
+    "sensing_adjustment": {
+      "applied": true,
+      "alpha": 0.78,
+      "adjusted_horizons": [
+        "week_1",
+        "week_2"
+      ],
+      "pre_sensing_p50_week_1": 47,
+      "post_sensing_p50_week_1": 44,
+      "note": "recent trend slightly below baseline",
+      "spike_guard_triggered": false,
+      "correction_within_bound": true
+    },
+    "active_context": {
+      "is_on_promotion": false,
+      "discount_pct": 0.0,
+      "is_festival_week": false,
+      "days_before_holiday": 0,
+      "is_sale_event": false,
+      "season": "Summer",
+      "weeks_since_launch": 38,
+      "life_cycle_stage": "Maturity",
+      "sell_through_rate": 0.61
+    }
+  },
+  "inventory_decision": {
+    "inputs": {
+      "current_stock": 68,
+      "in_transit": 0,
+      "lead_time_days": 10,
+      "lead_time_weeks": 1.43,
+      "service_level": 0.95,
+      "quantile_q_used": 0.60,
+      "cost_context": "high_margin_active_season"
+    },
+    "model_outputs": {
+      "predicted_demand_p50_week_1": 44,
+      "stockout_probability": 0.14,
+      "constraint_risk_level": "low"
+    },
+    "dual_target_bridge": {
+      "formula": "P50 × (1 - stockout_probability)",
+      "calculation": "44 × (1 - 0.14)",
+      "final_expected_sales": 37.84,
+      "rounded": 38
+    },
+    "calculations": {
+      "expected_demand_during_lead_time": {
+        "formula": "P50 × lead_time_weeks",
+        "calculation": "44 × 1.43",
+        "value": 62.92,
+        "rounded": 63
+      },
+      "demand_std": 4.2,
+      "z_score": 1.645,
+      "safety_stock": 9,
+      "reorder_point": 72
+    },
+    "decision": {
+      "reorder_required": true,
+      "reason": "stock(68) < reorder_point(72)",
+      "target_stock_level": 90,
+      "recommended_order_qty": 22
+    }
+  },
+  "allocation_action": {
+    "action_id": "ALLOC-20260405-MUM042-JNS-DK-001",
+    "type": "replenishment",
+    "from_location": "DC-WEST-BHIWANDI",
+    "to_store": "STORE-MUM-0042",
+    "quantity": {
+      "recommended": 22,
+      "min": 15,
+      "max": 30
+    },
+    "post_allocation": {
+      "expected_stock": 90,
+      "coverage_weeks": 2.05
+    },
+    "reconciliation": {
+      "method": "MinT",
+      "status": "consistent"
+    },
+    "planner_interface": {
+      "explanation": "This style is in a stable demand phase at Phoenix Palladium Mumbai. The model forecasts 44 units next week at median demand, with moderate uncertainty and low stockout risk. Current stock is below the reorder point, so 22 units are recommended to restore stock to the target level and maintain about two weeks of cover.",
+      "confidence": "high",
+      "override_allowed": true,
+      "override_reason_codes": [
+        "PLANNER_LOCAL_KNOWLEDGE",
+        "STORE_CAPACITY_CONSTRAINT",
+        "DC_STOCK_SHORTAGE",
+        "COMPETING_SKU_PREFERENCE",
+        "OTHER"
+      ]
+    },
+    "status": "pending_approval"
+  }
+}
+
+This response means that for a specific jeans style at a particular store, the system predicts customers will most likely buy around 44 units next week (with possible demand ranging between 28 and 62), checks current inventory of 68 units against the required safety threshold of 72 units based on demand, uncertainty, and lead time, identifies a risk of stock shortage, and therefore recommends sending 22 additional units so that total stock reaches about 90 units—ensuring roughly two weeks of healthy coverage, minimizing the chance of lost sales, and keeping inventory optimized without overstocking.,
+Notifcation will go like:
+
+For Dark Blue Jeans (32W×30L) at Phoenix Palladium Mumbai next week — we predict demand of 44 units, our stock is running low, so send 22 units from the warehouse now

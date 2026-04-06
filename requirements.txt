@@ -1,0 +1,36 @@
+# --- Data & Performance ---
+polars
+duckdb
+numpy<2.0.0
+pyarrow
+
+# --- Machine Learning & Stats ---
+lightgbm
+torch
+pytorch-forecasting
+scikit-learn
+statsmodels
+
+# --- Orchestration & Quality ---
+pydantic>=2.0
+pyyaml
+
+# --- Logging & Utilities ---
+loguru
+tqdm
+joblib
+shap
+
+# --- Testing & Dev ---
+pytest
+pytest-cov
+ruff
+
+# --- API Layer ---
+fastapi>=0.111.0
+uvicorn[standard]>=0.30.0
+
+# --- Web UI ---
+streamlit
+plotly
+requests

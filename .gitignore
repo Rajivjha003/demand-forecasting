@@ -1,0 +1,95 @@
+# ========================
+# Python
+# ========================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ========================
+# Virtual Environments
+# ========================
+venv/
+.venv/
+env/
+.env
+
+# ========================
+# IDE & Editor
+# ========================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ========================
+# Secrets & Credentials
+# ========================
+service_key.json
+*.pem
+*.key
+.env
+.env.*
+
+# ========================
+# OS Generated
+# ========================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ========================
+# Logs
+# ========================
+logs/
+*.log
+api_boot.log
+
+# ========================
+# Model Artifacts (large binaries)
+# ========================
+artifacts/models/*.pkl
+artifacts/models/*.pt
+artifacts/models/*.ckpt
+checkpoints/
+
+# ========================
+# Data (too large for git)
+# ========================
+data/02_cleansed/
+data/03_features/
+data/04_inference/
+data/00_catalog.db
+
+# ========================
+# Temporary & Scratch Files
+# ========================
+fix.py
+fix_imports.py
+fix_output.txt
+patch_imports.py
+patch_log.txt
+test_run.py
+train_log.txt
+train_log2.txt
+tmp/
+*.tmp
+
+# ========================
+# Reports (auto-generated)
+# ========================
+artifacts/reports/
+
+# ========================
+# Gemini / Agent
+# ========================
+.gemini/
+.agents/
